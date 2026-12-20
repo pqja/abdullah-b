@@ -786,6 +786,63 @@ window.dawamiBack=function(){
   }
   return requestExit();
 };
+// Chrome and other browsers deliver Back through session history. The Android
+// wrapper already delivers it through the Activity, so use one input per host.
+function installBrowserBack() {
+  if (window.NabdReminder || location.origin === 'https://appassets.androidplatform.net') return;
+  const key = 'dawamiBrowserBackV1';
+  let current = history.state?.[key];
+  if (!current) {
+    const index = window.navigation?.currentEntry?.index;
+    current = { id: Date.now().toString(36) + Math.random().toString(36).slice(2),
+      slot: 0, previous: index > 0 || ((index == null || !!document.referrer) && history.length > 1) };
+    history.replaceState({...history.state, [key]: current}, '');
+  }
+  history.scrollRestoration = 'manual';
+  let leaving = false;
+  function reserveSteps() {
+    if (leaving || history.state?.[key]?.id !== current.id) return;
+    const review = page === 'main' && tab === 'leave' && leaveStep === 2;
+    const special = review || stage === 'photo' || (stage === 'auth' && authMode === 'register');
+    const required = Math.min(16, 2 + backStack.length + Number(special) + Number(!$('modal').hidden));
+    while (current.slot < required) {
+      const next = {...current, slot: current.slot + 1};
+      history.pushState({...history.state, [key]: next}, '');
+      current = next;
+    }
+  }
+  // First interaction also arms the root page for browsers which require a gesture.
+  document.addEventListener('click', reserveSteps, true);
+  document.addEventListener('keydown', reserveSteps, true);
+  const changes = new MutationObserver(reserveSteps);
+  changes.observe(root, { childList: true });
+  changes.observe($('modal'), { attributes: true, attributeFilter: ['hidden'] });
+  window.addEventListener('pageshow', () => { leaving = false; reserveSteps(); });
+  window.addEventListener('popstate', event => {
+    const destination = event.state?.[key];
+    if (leaving || !destination || destination.id !== current.id) return;
+    const wentBack = destination.slot < current.slot;
+    current = destination;
+    if (!wentBack) return;
+    if (window.dawamiBack()) {
+      if (current.previous) {
+        leaving = true;
+        history.go(-(current.slot + 1));
+      } else {
+        toast('وصلت لأول صفحة. تگدر تسدّ التبويب من المتصفح.');
+        reserveSteps();
+      }
+    } else if (!exitDeadline) {
+      reserveSteps();
+    } else if (current.slot === 0) {
+      // Keep one same-document entry for the confirmation press.
+      reserveSteps();
+    }
+  });
+  reserveSteps();
+}
+installBrowserBack();
+
 function startApp(p){resetExit();backStack=[];pageArg=null;me=p;owner=isOwner();stage='app';draft=null;photoDraft='';tab='feed';page='main';render();splashDone();if(location.hash==='#setup'&&owner)setup();startDailyActivity();if(window.NabdReminder)watchLeave(false);if(owner)syncAdminPublic();else void loadAdminPublic();void loadFeed()}
 let pendingSignup=null;async function handleAccount(u){const e=++epoch;clearSession();account=u;nativeReminderAccount(u);if(!u){draft=null;stage='auth';render();splashDone();if(location.hash==='#setup')setup();return}showSplash('');stage='loading';render();try{const s=await F.getDocFromServer(F.doc(db,'users',u.uid));if(e!==epoch)return;if(s.exists()){startApp(s.data());return}let saved=null;try{saved=JSON.parse(sessionStorage.getItem('nabd-draft-'+u.uid)||'null')}catch{};draft=pendingSignup?.email===u.email?pendingSignup:saved;stage=draft?.workplace&&draft?.currentWorkplace&&Number.isInteger(draft?.appointmentYear)?'photo':'profile-setup';render();splashDone()}catch(err){if(e!==epoch)return;console.error(err);stage='account-error';render();splashDone();toast(explain(err),true)}}
 function saveDraft(){try{sessionStorage.setItem('nabd-draft-'+account.uid,JSON.stringify(draft))}catch{}}
